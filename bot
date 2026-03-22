@@ -8,7 +8,7 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters, C
 import tempfile
 
 
-TOKEN = "8742199691:AAE_lcE_YKl-kqjZUMYXjybQft5o8E_7t-0"  
+TOKEN = 8742199691:AAE_lcE_YKl-kqjZUMYXjybQft5o8E_7t-0 
 
 
 logging.basicConfig(level=logging.INFO)

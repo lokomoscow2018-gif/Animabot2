@@ -1,0 +1,142 @@
+import os
+import logging
+import cv2
+import numpy as np
+import mediapipe as mp
+from telegram import Update, InputFile
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+import tempfile
+
+
+TOKEN = "8742199691:AAE_lcE_YKl-kqjZUMYXjybQft5o8E_7t-0"  
+
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Инициализация MediaPipe для обнаружения лица
+mp_face_mesh = mp.solutions.face_mesh
+face_mesh = mp_face_mesh.FaceMesh(static_image_mode=False, max_num_faces=1)
+
+class FaceAnimator:
+    def __init__(self):
+        self.frame_count = 150  # 10 секунд при 15 FPS
+        self.fps = 15
+    
+    def animate_photo(self, image_path, output_path):
+        # Загружаем изображение
+        img = cv2.imread(image_path)
+        if img is None:
+            return None
+        
+        h, w = img.shape[:2]
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out = cv2.VideoWriter(output_path, fourcc, self.fps, (w, h))
+        
+        for frame_num in range(self.frame_count):
+            frame = img.copy()
+            
+            # Плавное движение головы (поворот влево-вправо)
+            angle = np.sin(frame_num * 0.05) * 1.2
+            center = (w // 2, h // 2)
+            M = cv2.getRotationMatrix2D(center, angle, 1.0)
+            frame = cv2.warpAffine(frame, M, (w, h), borderMode=cv2.BORDER_REPLICATE)
+            
+            # Моргание глаз (каждые 3-4 секунды)
+            if frame_num % 50 < 5:
+                # Рисуем линии век
+                eye_y = h // 2 - 50
+                cv2.line(frame, (w//2 - 35, eye_y), (w//2 - 15, eye_y), (0, 0, 0), 4)
+                cv2.line(frame, (w//2 + 15, eye_y), (w//2 + 35, eye_y), (0, 0, 0), 4)
+            
+            out.write(frame)
+        
+        out.release()
+        return output_path
+
+animator = FaceAnimator()
+
+async def start(update: Update, context):
+    await update.message.reply_text(
+        "🎬 <b>Face Animator Bot</b>\n\n"
+        "Отправьте мне портретное фото, и я создам 10-секундную анимацию!\n\n"
+        "✨ <b>Эффекты:</b>\n"
+        "• Плавное движение головы\n"
+        "• Естественное моргание глаз\n\n"
+        "⏱️ Обработка займет 15-30 секунд\n\n"
+        "📸 <b>Совет:</b> Используйте фото с четким лицом анфас",
+        parse_mode='HTML'
+    )
+
+async def handle_photo(update: Update, context):
+    user_id = update.effective_user.id
+    photo = update.message.photo[-1]
+    file = await context.bot.get_file(photo.file_id)
+    
+    # Создаём временный файл
+    with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as f:
+        await file.download_to_drive(f.name)
+        photo_path = f.name
+    
+    await update.message.reply_text("🎨 <b>Обработка фото...</b>\n\n⏳ Это займет 15-30 секунд\n🙏 Пожалуйста, подождите", parse_mode='HTML')
+    
+    try:
+        with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as f:
+            output_path = f.name
+        
+        result = animator.animate_photo(photo_path, output_path)
+        
+        if result and os.path.exists(result):
+            with open(result, 'rb') as video:
+                await context.bot.send_video(
+                    chat_id=update.effective_chat.id,
+                    video=InputFile(video),
+                    caption="✨ <b>Анимация готова!</b> ✨\n\n⏱️ Длительность: 10 секунд\n🎭 Голова плавно двигается\n👁️ Естественное моргание\n\nСпасибо, что пользуетесь ботом! 🎬",
+                    parse_mode='HTML',
+                    supports_streaming=True
+                )
+            os.unlink(result)
+        else:
+            await update.message.reply_text("❌ Не удалось обработать фото.\n\nПопробуйте другое фото с четким лицом, смотрящим прямо в камеру.")
+            
+    except Exception as e:
+        await update.message.reply_text(f"❌ Ошибка: {str(e)[:100]}\n\nПопробуйте другое фото.")
+    finally:
+        if os.path.exists(photo_path):
+            os.unlink(photo_path)
+
+async def help_command(update: Update, context):
+    await update.message.reply_text(
+        "📖 <b>Инструкция по использованию</b>\n\n"
+        "1️⃣ Отправьте фото с лицом (анфас, хорошее освещение)\n"
+        "2️⃣ Дождитесь обработки (15-30 секунд)\n"
+        "3️⃣ Получите 10-секундное анимированное видео\n\n"
+        "🎬 <b>Что делает анимация?</b>\n"
+        "• Голова плавно поворачивается\n"
+        "• Глаза моргают\n\n"
+        "📸 <b>Для лучшего результата:</b>\n"
+        "• Четкое, не размытое фото\n"
+        "• Лицо должно быть хорошо освещено\n"
+        "• Человек смотрит прямо в камеру",
+        parse_mode='HTML'
+    )
+
+async def cancel_command(update: Update, context):
+    await update.message.reply_text("❌ Операция отменена. Отправьте новое фото.")
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CommandHandler("cancel", cancel_command))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
+    
+    print("=" * 50)
+    print("🤖 Бот успешно запущен!")
+    print("📱 Найдите бота в Telegram и отправьте фото")
+    print("=" * 50)
+    
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == "__main__":
+    main()
